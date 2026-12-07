@@ -1,251 +1,1022 @@
-/
-  'Date',
-  'Reporter',
-  'Contact',
-  'ImageUrl',
-  'Status',
-  'ReceiverNote',
-  'CreatedAt'
-];
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ศูนย์รับแจ้งของหาย-เก็บได้ | โรงเรียน</title>
 
-/**
- * เตรียมชีตข้อมูลและสร้างหัวตารางอัตโนมัติหากยังไม่มี
- */
-function getOrCreateSheet() {
-  const ss = SpreadsheetApp.openById(SHEET_ID);
-  let sheet = ss.getSheetByName(SHEET_NAME);
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
 
-  // หากยังไม่มีชีตชื่อ LostAndFound ให้ใช้ชีตแรกหากว่าง หรือสร้างใหม่
-  if (!sheet) {
-    const firstSheet = ss.getSheets()[0];
-    if (firstSheet.getLastRow() === 0) {
-      sheet = firstSheet;
-      sheet.setName(SHEET_NAME);
-    } else {
-      sheet = ss.insertSheet(SHEET_NAME);
+  <!-- Google Fonts: Inter & Noto Sans Thai -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Thai:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+  <!-- Font Awesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Noto Sans Thai"', '"Inter"', 'sans-serif'],
+          },
+          colors: {
+            primary: {
+              50: '#eef2ff',
+              100: '#e0e7ff',
+              500: '#6366f1',
+              600: '#4f46e5',
+              700: '#4338ca',
+            }
+          }
+        }
+      }
     }
-  }
+  </script>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen flex flex-col">
 
-  // สร้างแถวหัวตารางถ้ายังไม่มีข้อมูล
-  if (sheet.getLastRow() === 0) {
-    sheet.appendRow(HEADERS);
-    sheet.getRange(1, 1, 1, HEADERS.length)
-      .setFontWeight('bold')
-      .setBackground('#4f46e5')
-      .setFontColor('#ffffff');
-    sheet.setFrozenRows(1);
-  }
+  <!-- ================= HEADER / NAVBAR ================= -->
+  <header class="bg-white/90 backdrop-blur-md border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-3">
+      <!-- Brand -->
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-br from-indigo-600 to-blue-500 text-white flex items-center justify-center shadow-md shrink-0">
+          <i class="fa-solid fa-magnifying-glass-location text-lg sm:text-xl"></i>
+        </div>
+        <div class="truncate">
+          <h1 class="text-base sm:text-xl font-bold text-slate-900 truncate">ศูนย์แจ้งของหาย-เก็บได้</h1>
+          <p class="text-xs sm:text-sm text-slate-500 truncate">ระบบฐานข้อมูลสิ่งของสูญหายภายในโรงเรียน</p>
+        </div>
+      </div>
 
-  return sheet;
-}
+      <!-- Actions -->
+      <div class="flex items-center gap-2 sm:gap-3 shrink-0">
+        <button id="btnRefresh" onclick="fetchItems(true)" title="รีเฟรชข้อมูล"
+          class="p-2.5 sm:px-3.5 sm:py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 transition flex items-center gap-2 text-sm font-medium">
+          <i id="refreshIcon" class="fa-solid fa-rotate-right"></i>
+          <span class="hidden md:inline">รีเฟรช</span>
+        </button>
+        <button onclick="openReportModal()"
+          class="px-3.5 py-2.5 sm:px-5 sm:py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-semibold text-sm shadow-md shadow-indigo-200 transition flex items-center gap-2">
+          <i class="fa-solid fa-plus"></i>
+          <span>แจ้งเรื่องใหม่</span>
+        </button>
+      </div>
+    </div>
+  </header>
 
-/**
- * สร้าง JSON Response มาตรฐานสำหรับส่งกลับไปยังหน้าเว็บ
- */
-function createJsonResponse(payload) {
-  return ContentService
-    .createTextOutput(JSON.stringify(payload))
-    .setMimeType(ContentService.MimeType.JSON);
-}
+  <!-- ================= MAIN CONTENT ================= -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
 
-/**
- * รับคำขอแบบ GET (ดึงรายการสิ่งของทั้งหมด)
- */
-function doGet(e) {
-  try {
-    const sheet = getOrCreateSheet();
-    const lastRow = sheet.getLastRow();
+    <!-- Connection Status Banner (Visible if offline/demo fallback) -->
+    <div id="statusBanner" class="hidden rounded-2xl p-4 bg-amber-50 border border-amber-200 text-amber-800 flex items-start sm:items-center justify-between gap-3">
+      <div class="flex items-start sm:items-center gap-3">
+        <i class="fa-solid fa-triangle-exclamation text-amber-500 text-lg mt-0.5 sm:mt-0"></i>
+        <p id="statusBannerText" class="text-sm leading-relaxed">
+          ไม่สามารถเชื่อมต่อ Google Apps Script ได้ในขณะนี้ (กำลังแสดงข้อมูลตัวอย่าง) กรุณาตรวจสอบการ Deploy ไฟล์ code.gs และตั้งค่าสิทธิ์เป็น "ทุกคน (Anyone)"
+        </p>
+      </div>
+      <button onclick="fetchItems(true)" class="shrink-0 px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-semibold transition">
+        ลองใหม่
+      </button>
+    </div>
 
-    if (lastRow <= 1) {
-      return createJsonResponse({ status: 'success', data: [] });
-    }
+    <!-- ================= SUMMARY STATS ================= -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
+      <!-- Total -->
+      <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-sm flex items-center gap-3.5">
+        <div class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center text-lg shrink-0">
+          <i class="fa-solid fa-box-archive"></i>
+        </div>
+        <div>
+          <p class="text-xs sm:text-sm text-slate-500 font-medium">รายการทั้งหมด</p>
+          <p id="statTotal" class="text-2xl sm:text-3xl font-bold text-slate-900">0</p>
+        </div>
+      </div>
 
-    const values = sheet.getRange(2, 1, lastRow - 1, HEADERS.length).getValues();
-    const items = values.map(function(row) {
-      return {
-        id: String(row[0] || ''),
-        type: String(row[1] || 'lost'),
-        name: String(row[2] || ''),
-        category: String(row[3] || 'อื่นๆ'),
-        description: String(row[4] || ''),
-        location: String(row[5] || ''),
-        date: formatDateValue(row[6]),
-        reporter: String(row[7] || ''),
-        contact: String(row[8] || ''),
-        imageUrl: String(row[9] || ''),
-        status: String(row[10] || 'active'),
-        receiverNote: String(row[11] || ''),
-        createdAt: String(row[12] || '')
-      };
+      <!-- Lost -->
+      <div class="bg-white rounded-2xl p-4 sm:p-5 border border-rose-100 shadow-sm flex items-center gap-3.5">
+        <div class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center text-lg shrink-0">
+          <i class="fa-solid fa-circle-question"></i>
+        </div>
+        <div>
+          <p class="text-xs sm:text-sm text-slate-500 font-medium">ตามหาของหาย</p>
+          <p id="statLost" class="text-2xl sm:text-3xl font-bold text-rose-600">0</p>
+        </div>
+      </div>
+
+      <!-- Found -->
+      <div class="bg-white rounded-2xl p-4 sm:p-5 border border-sky-100 shadow-sm flex items-center gap-3.5">
+        <div class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center text-lg shrink-0">
+          <i class="fa-solid fa-hand-holding-heart"></i>
+        </div>
+        <div>
+          <p class="text-xs sm:text-sm text-slate-500 font-medium">เก็บของได้</p>
+          <p id="statFound" class="text-2xl sm:text-3xl font-bold text-sky-600">0</p>
+        </div>
+      </div>
+
+      <!-- Returned -->
+      <div class="bg-white rounded-2xl p-4 sm:p-5 border border-emerald-100 shadow-sm flex items-center gap-3.5">
+        <div class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-lg shrink-0">
+          <i class="fa-solid fa-circle-check"></i>
+        </div>
+        <div>
+          <p class="text-xs sm:text-sm text-slate-500 font-medium">ส่งคืนเจ้าของแล้ว</p>
+          <p id="statReturned" class="text-2xl sm:text-3xl font-bold text-emerald-600">0</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= SEARCH & FILTER CONTROLS ================= -->
+    <section class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-sm space-y-4">
+      <div class="flex flex-col md:flex-row gap-3">
+        <!-- Search Input -->
+        <div class="relative flex-1">
+          <i class="fa-solid fa-magnifying-glass absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"></i>
+          <input type="text" id="searchInput" oninput="renderItems()"
+            placeholder="ค้นหาชื่อสิ่งของ, สถานที่, ชื่อผู้แจ้ง หรือรายละเอียด..."
+            class="w-full pl-11 pr-4 py-2.5 rounded-xl border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none text-sm transition">
+        </div>
+
+        <!-- Category Select -->
+        <div class="w-full md:w-56">
+          <select id="categoryFilter" onchange="renderItems()"
+            class="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none text-sm bg-white transition">
+            <option value="all">ทุกหมวดหมู่</option>
+            <option value="อุปกรณ์การเรียน">อุปกรณ์การเรียน</option>
+            <option value="อุปกรณ์อิเล็กทรอนิกส์">อุปกรณ์อิเล็กทรอนิกส์</option>
+            <option value="กระเป๋า/เครื่องแต่งกาย">กระเป๋า/เครื่องแต่งกาย</option>
+            <option value="บัตร/เอกสาร">บัตร/เอกสาร</option>
+            <option value="เงิน/ของมีค่า">เงิน/ของมีค่า</option>
+            <option value="กุญแจ/ของใช้ส่วนตัว">กุญแจ/ของใช้ส่วนตัว</option>
+            <option value="อื่นๆ">อื่นๆ</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Status Tabs -->
+      <div class="flex flex-wrap items-center gap-2 pt-1">
+        <button onclick="setFilterTab('all')" data-tab="all"
+          class="filter-tab px-4 py-2 rounded-xl text-sm font-medium transition bg-indigo-600 text-white shadow-sm">
+          ทั้งหมด
+        </button>
+        <button onclick="setFilterTab('lost')" data-tab="lost"
+          class="filter-tab px-4 py-2 rounded-xl text-sm font-medium transition bg-slate-100 text-slate-600 hover:bg-slate-200">
+          <i class="fa-solid fa-circle-question text-rose-500 mr-1.5"></i>ของหาย
+        </button>
+        <button onclick="setFilterTab('found')" data-tab="found"
+          class="filter-tab px-4 py-2 rounded-xl text-sm font-medium transition bg-slate-100 text-slate-600 hover:bg-slate-200">
+          <i class="fa-solid fa-hand-holding-heart text-sky-500 mr-1.5"></i>เก็บได้
+        </button>
+        <button onclick="setFilterTab('returned')" data-tab="returned"
+          class="filter-tab px-4 py-2 rounded-xl text-sm font-medium transition bg-slate-100 text-slate-600 hover:bg-slate-200">
+          <i class="fa-solid fa-circle-check text-emerald-500 mr-1.5"></i>ส่งคืนแล้ว
+        </button>
+      </div>
+    </section>
+
+    <!-- ================= ITEMS GRID ================= -->
+    <section>
+      <!-- Loading State -->
+      <div id="loadingState" class="py-16 flex flex-col items-center justify-center text-slate-400 space-y-3">
+        <i class="fa-solid fa-circle-notch fa-spin text-4xl text-indigo-500"></i>
+        <p class="text-sm font-medium text-slate-500">กำลังโหลดข้อมูลจากฐานข้อมูลโรงเรียน...</p>
+      </div>
+
+      <!-- Empty State -->
+      <div id="emptyState" class="hidden py-16 bg-white rounded-2xl border border-dashed border-slate-300 flex flex-col items-center justify-center text-center px-4 space-y-3">
+        <div class="w-16 h-16 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center text-2xl">
+          <i class="fa-solid fa-box-open"></i>
+        </div>
+        <h3 class="text-base font-semibold text-slate-700">ไม่พบรายการที่ค้นหา</h3>
+        <p class="text-sm text-slate-500 max-w-md">ยังไม่มีรายการแจ้งของหายหรือเก็บได้ในหมวดหมู่นี้ คุณสามารถกดปุ่ม "แจ้งเรื่องใหม่" เพื่อเพิ่มข้อมูลได้ทันที</p>
+      </div>
+
+      <!-- Cards Container -->
+      <div id="itemsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 hidden">
+        <!-- Cards will be dynamically injected here -->
+      </div>
+    </section>
+  </main>
+
+  <!-- ================= FOOTER ================= -->
+  <footer class="bg-white border-t border-slate-200 py-5 mt-10">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs sm:text-sm text-slate-500">
+      <p>ระบบรับแจ้งสิ่งของหาย-เก็บได้ ภายในโรงเรียน</p>
+      <p class="flex items-center gap-1.5">
+        <span id="connectionDot" class="w-2.5 h-2.5 rounded-full bg-slate-300 inline-block"></span>
+        <span id="connectionText">กำลังตรวจสอบการเชื่อมต่อ...</span>
+      </p>
+    </div>
+  </footer>
+
+  <!-- ================= MODAL: REPORT NEW ITEM ================= -->
+  <div id="reportModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm overflow-y-auto">
+    <div class="bg-white rounded-3xl w-full max-w-2xl shadow-2xl overflow-hidden my-auto max-h-[92vh] flex flex-col">
+      <!-- Modal Header -->
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-600 flex items-center justify-center">
+            <i class="fa-solid fa-bullhorn"></i>
+          </div>
+          <h2 class="text-lg font-bold text-slate-900">แจ้งของหาย / แจ้งเก็บของได้</h2>
+        </div>
+        <button onclick="closeReportModal()" class="w-9 h-9 rounded-xl hover:bg-slate-200/70 text-slate-500 flex items-center justify-center transition">
+          <i class="fa-solid fa-xmark text-lg"></i>
+        </button>
+      </div>
+
+      <!-- Modal Form Body -->
+      <form id="reportForm" onsubmit="handleFormSubmit(event)" class="p-6 overflow-y-auto space-y-5">
+
+        <!-- Type Selector -->
+        <div>
+          <label class="block text-sm font-semibold text-slate-700 mb-2">ประเภทการแจ้ง <span class="text-rose-500">*</span></label>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="cursor-pointer">
+              <input type="radio" name="type" value="lost" checked class="peer sr-only">
+              <div class="p-3.5 rounded-2xl border-2 border-slate-200 peer-checked:border-rose-500 peer-checked:bg-rose-50/60 flex items-center justify-center gap-2.5 transition">
+                <i class="fa-solid fa-circle-question text-rose-500 text-lg"></i>
+                <span class="font-semibold text-sm text-slate-800">แจ้งของหาย</span>
+              </div>
+            </label>
+            <label class="cursor-pointer">
+              <input type="radio" name="type" value="found" class="peer sr-only">
+              <div class="p-3.5 rounded-2xl border-2 border-slate-200 peer-checked:border-sky-500 peer-checked:bg-sky-50/60 flex items-center justify-center gap-2.5 transition">
+                <i class="fa-solid fa-hand-holding-heart text-sky-500 text-lg"></i>
+                <span class="font-semibold text-sm text-slate-800">แจ้งเก็บของได้</span>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Item Name & Category -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="itemName" class="block text-sm font-semibold text-slate-700 mb-1.5">ชื่อสิ่งของ <span class="text-rose-500">*</span></label>
+            <input type="text" id="itemName" required placeholder="เช่น กระเป๋าดินสอสีน้ำเงิน, นาฬิกาข้อมือ"
+              class="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none text-sm">
+          </div>
+          <div>
+            <label for="itemCategory" class="block text-sm font-semibold text-slate-700 mb-1.5">หมวดหมู่ <span class="text-rose-500">*</span></label>
+            <select id="itemCategory" required
+              class="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none text-sm bg-white">
+              <option value="อุปกรณ์การเรียน">อุปกรณ์การเรียน</option>
+              <option value="อุปกรณ์อิเล็กทรอนิกส์">อุปกรณ์อิเล็กทรอนิกส์</option>
+              <option value="กระเป๋า/เครื่องแต่งกาย">กระเป๋า/เครื่องแต่งกาย</option>
+              <option value="บัตร/เอกสาร">บัตร/เอกสาร</option>
+              <option value="เงิน/ของมีค่า">เงิน/ของมีค่า</option>
+              <option value="กุญแจ/ของใช้ส่วนตัว">กุญแจ/ของใช้ส่วนตัว</option>
+              <option value="อื่นๆ">อื่นๆ</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Location & Date -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="itemLocation" class="block text-sm font-semibold text-slate-700 mb-1.5">สถานที่ที่หาย / พบ <span class="text-rose-500">*</span></label>
+            <input type="text" id="itemLocation" required placeholder="เช่น โรงอาหาร, อาคาร 3 ชั้น 2, สนามกีฬา"
+              class="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none text-sm">
+          </div>
+          <div>
+            <label for="itemDate" class="block text-sm font-semibold text-slate-700 mb-1.5">วันที่หาย / พบ <span class="text-rose-500">*</span></label>
+            <input type="date" id="itemDate" required
+              class="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none text-sm">
+          </div>
+        </div>
+
+        <!-- Description -->
+        <div>
+          <label for="itemDescription" class="block text-sm font-semibold text-slate-700 mb-1.5">รายละเอียดและลักษณะเด่น</label>
+          <textarea id="itemDescription" rows="3" placeholder="ระบุสี ยี่ห้อ ตำหนิ หรือจุดสังเกตเพิ่มเติม..."
+            class="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none text-sm resize-none"></textarea>
+        </div>
+
+        <!-- Reporter Info -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label for="reporterName" class="block text-sm font-semibold text-slate-700 mb-1.5">ชื่อผู้แจ้ง และชั้น/ห้อง <span class="text-rose-500">*</span></label>
+            <input type="text" id="reporterName" required placeholder="เช่น ด.ช. สมชาย ใจดี (ม.2/1)"
+              class="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none text-sm">
+          </div>
+          <div>
+            <label for="reporterContact" class="block text-sm font-semibold text-slate-700 mb-1.5">ช่องทางติดต่อ <span class="text-rose-500">*</span></label>
+            <input type="text" id="reporterContact" required placeholder="เบอร์โทร / Line ID / จุดฝากของ (เช่น ห้องปกครอง)"
+              class="w-full px-4 py-2.5 rounded-xl border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none text-sm">
+          </div>
+        </div>
+
+        <!-- Image Upload -->
+        <div>
+          <label class="block text-sm font-semibold text-slate-700 mb-1.5">รูปภาพประกอบ (ถ้ามี)</label>
+          <div class="relative border-2 border-dashed border-slate-300 hover:border-indigo-400 rounded-2xl p-4 text-center transition bg-slate-50/50">
+            <input type="file" id="itemImage" accept="image/*" onchange="handleImageSelect(event)"
+              class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+
+            <div id="uploadPlaceholder" class="py-3 space-y-1.5">
+              <i class="fa-solid fa-cloud-arrow-up text-2xl text-indigo-500"></i>
+              <p class="text-sm font-medium text-slate-700">คลิกเพื่อเลือกรูปภาพ หรือถ่ายรูป</p>
+              <p class="text-xs text-slate-400">รองรับไฟล์ JPG, PNG (ระบบจะย่อขนาดอัตโนมัติเพื่ออัปโหลดไวขึ้น)</p>
+            </div>
+
+            <div id="imagePreviewWrapper" class="hidden relative inline-block">
+              <img id="imagePreview" src="" alt="ตัวอย่างรูปภาพ" class="max-h-44 rounded-xl shadow-sm object-contain mx-auto">
+              <button type="button" onclick="clearSelectedImage(event)"
+                class="absolute -top-2 -right-2 w-7 h-7 rounded-full bg-rose-500 hover:bg-rose-600 text-white text-xs flex items-center justify-center shadow-md z-10">
+                <i class="fa-solid fa-xmark"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Submit Buttons -->
+        <div class="flex items-center justify-end gap-3 pt-2 border-t border-slate-100">
+          <button type="button" onclick="closeReportModal()"
+            class="px-5 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 font-semibold text-sm transition">
+            ยกเลิก
+          </button>
+          <button type="submit" id="btnSubmitForm"
+            class="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm shadow-md shadow-indigo-200 transition flex items-center gap-2">
+            <i class="fa-solid fa-paper-plane"></i>
+            <span>บันทึกข้อมูล</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: ITEM DETAIL ================= -->
+  <div id="detailModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm overflow-y-auto">
+    <div class="bg-white rounded-3xl w-full max-w-xl shadow-2xl overflow-hidden my-auto max-h-[92vh] flex flex-col">
+      <!-- Image Header -->
+      <div class="relative bg-slate-100 h-56 sm:h-64 shrink-0">
+        <img id="detailImage" src="" alt="รูปภาพสิ่งของ"
+          onerror="this.src='https://placehold.co/600x400/e2e8f0/64748b?text=No+Image'"
+          class="w-full h-full object-cover">
+        <button onclick="closeDetailModal()"
+          class="absolute top-3 right-3 w-9 h-9 rounded-full bg-slate-900/60 hover:bg-slate-900/80 text-white flex items-center justify-center backdrop-blur-sm transition">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+        <div id="detailBadge" class="absolute bottom-3 left-3"></div>
+      </div>
+
+      <!-- Detail Body -->
+      <div class="p-6 overflow-y-auto space-y-5">
+        <div>
+          <div class="flex items-center gap-2 text-xs font-medium text-indigo-600 mb-1">
+            <span id="detailCategory" class="px-2.5 py-0.5 rounded-lg bg-indigo-50"></span>
+            <span class="text-slate-400">•</span>
+            <span id="detailId" class="text-slate-400"></span>
+          </div>
+          <h3 id="detailName" class="text-xl font-bold text-slate-900"></h3>
+        </div>
+
+        <p id="detailDescription" class="text-sm text-slate-600 bg-slate-50 p-3.5 rounded-2xl leading-relaxed border border-slate-100"></p>
+
+        <!-- Meta Info List -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+          <div class="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-100">
+            <i class="fa-solid fa-location-dot text-rose-500 mt-0.5"></i>
+            <div>
+              <p class="text-xs text-slate-400">สถานที่</p>
+              <p id="detailLocation" class="font-medium text-slate-800"></p>
+            </div>
+          </div>
+          <div class="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-100">
+            <i class="fa-solid fa-calendar-day text-indigo-500 mt-0.5"></i>
+            <div>
+              <p class="text-xs text-slate-400">วันที่หาย / พบ</p>
+              <p id="detailDate" class="font-medium text-slate-800"></p>
+            </div>
+          </div>
+          <div class="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-100">
+            <i class="fa-solid fa-user text-sky-500 mt-0.5"></i>
+            <div>
+              <p class="text-xs text-slate-400">ผู้แจ้ง</p>
+              <p id="detailReporter" class="font-medium text-slate-800"></p>
+            </div>
+          </div>
+          <div class="flex items-start justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-100">
+            <div class="flex items-start gap-2.5 min-w-0">
+              <i class="fa-solid fa-phone text-emerald-500 mt-0.5"></i>
+              <div class="min-w-0">
+                <p class="text-xs text-slate-400">ช่องทางติดต่อ</p>
+                <p id="detailContact" class="font-medium text-slate-800 break-words"></p>
+              </div>
+            </div>
+            <button onclick="copyContact()" title="คัดลอกช่องทางติดต่อ"
+              class="shrink-0 p-1.5 rounded-lg hover:bg-slate-200 text-slate-500 transition">
+              <i class="fa-regular fa-copy"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- Receiver Info (Shown if already returned) -->
+        <div id="returnedInfoBox" class="hidden p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-center gap-3">
+          <i class="fa-solid fa-circle-check text-xl text-emerald-600"></i>
+          <div>
+            <p class="font-semibold">รายการนี้ส่งคืนเจ้าของเรียบร้อยแล้ว</p>
+            <p id="detailReceiverNote" class="text-xs text-emerald-700 mt-0.5"></p>
+          </div>
+        </div>
+
+        <!-- Action Box: Mark as Returned (Shown if active) -->
+        <div id="markReturnedBox" class="pt-3 border-t border-slate-100 space-y-3">
+          <label for="receiverInput" class="block text-xs font-semibold text-slate-600">
+            บันทึกการส่งคืนเจ้าของ (ระบุชื่อผู้มารับคืน / หมายเหตุ)
+          </label>
+          <div class="flex flex-col sm:flex-row gap-2">
+            <input type="text" id="receiverInput" placeholder="เช่น ด.ญ. กานดา ม.3/2 มารับคืนแล้ว"
+              class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none text-sm">
+            <button id="btnMarkReturned" onclick="markItemAsReturned()"
+              class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm shadow-sm transition flex items-center justify-center gap-2 shrink-0">
+              <i class="fa-solid fa-check"></i>
+              <span>ยืนยันส่งคืนแล้ว</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= TOAST NOTIFICATION CONTAINER ================= -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-[calc(100%-2.5rem)] pointer-events-none"></div>
+
+  <!-- ================= JAVASCRIPT APPLICATION LOGIC ================= -->
+  <script>
+    /**
+     * การตั้งค่าการเชื่อมต่อ Google Apps Script
+     */
+    const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyBknqRjnKp4_iBqfLCK39loL5gvxIadocFTo4a5hEmN9CWGwvXRMh5LFbe94hMVAtT/exec';
+
+    // ตัวแปรจัดเก็บสถานะของแอปพลิเคชัน
+    let allItems = [];
+    let currentFilterTab = 'all';
+    let selectedItem = null;
+    let compressedImageBase64 = null;
+    let selectedImageMimeType = 'image/jpeg';
+    let selectedImageName = '';
+
+    // ข้อมูลตัวอย่าง (ใช้แสดงกรณีที่ยังไม่ Deploy code.gs หรืออินเทอร์เน็ตขัดข้อง)
+    const DEMO_ITEMS = [
+      {
+        id: 'LF-DEMO01',
+        type: 'found',
+        name: 'กระเป๋าดินสอผ้าสีกรมท่า',
+        category: 'อุปกรณ์การเรียน',
+        description: 'ด้านในมีปากกา 3 ด้าม ลิควิดเปเปอร์ และไม้บรรทัดเหล็ก ลืมไว้บนโต๊ะโรงอาหาร',
+        location: 'โรงอาหาร โซน B',
+        date: '2026-12-03',
+        reporter: 'ด.ญ. ปภาดา รักเรียน (ม.2/4)',
+        contact: 'ฝากไว้ที่ห้องฝ่ายปกครอง',
+        imageUrl: 'https://placehold.co/600x400/e0f2fe/0369a1?text=Pencil+Case',
+        status: 'active',
+        receiverNote: '',
+        createdAt: '2026-12-03T05:30:00Z'
+      },
+      {
+        id: 'LF-DEMO02',
+        type: 'lost',
+        name: 'นาฬิกาข้อมือ Casio สีดำ',
+        category: 'เงิน/ของมีค่า',
+        description: 'สายยางสีดำ มีรอยถลอกเล็กน้อยตรงขอบหน้าปัด ทำหล่นตอนเรียนวิชาพละ',
+        location: 'สนามบาสเกตบอล',
+        date: '2026-12-04',
+        reporter: 'นายธนกฤต วงศ์สุวรรณ (ม.5/1)',
+        contact: '089-xxx-xxxx หรือห้อง ม.5/1',
+        imageUrl: 'https://placehold.co/600x400/ffe4e6/be123c?text=Black+Watch',
+        status: 'active',
+        receiverNote: '',
+        createdAt: '2026-12-04T02:15:00Z'
+      },
+      {
+        id: 'LF-DEMO03',
+        type: 'found',
+        name: 'บัตรนักเรียน (สายคล้องสีเขียว)',
+        category: 'บัตร/เอกสาร',
+        description: 'เก็บได้บริเวณหน้าห้องสมุด อาคารเฉลิมพระเกียรติ',
+        location: 'หน้าห้องสมุด อาคาร 1',
+        date: '2026-12-02',
+        reporter: 'ครูสมศรี ใจดี',
+        contact: 'ห้องพักครูกลุ่มสาระภาษาไทย',
+        imageUrl: 'https://placehold.co/600x400/dcfce7/15803d?text=Student+ID+Card',
+        status: 'returned',
+        receiverNote: 'นักเรียนเจ้าของบัตรมารับคืนเรียบร้อยแล้ว',
+        createdAt: '2026-12-02T07:00:00Z'
+      }
+    ];
+
+    /**
+     * เริ่มต้นทำงานเมื่อโหลดหน้าเว็บเสร็จ
+     */
+    window.addEventListener('DOMContentLoaded', () => {
+      const today = new Date().toISOString().split('T')[0];
+      document.getElementById('itemDate').value = today;
+      fetchItems(false);
     });
 
-    // เรียงลำดับจากรายการล่าสุดขึ้นก่อน
-    items.reverse();
+    /**
+     * ดึงข้อมูลทั้งหมดจาก Google Apps Script (doGet)
+     */
+    async function fetchItems(showSuccessToast = false) {
+      const loadingEl = document.getElementById('loadingState');
+      const gridEl = document.getElementById('itemsGrid');
+      const emptyEl = document.getElementById('emptyState');
+      const refreshIcon = document.getElementById('refreshIcon');
+      const bannerEl = document.getElementById('statusBanner');
 
-    return createJsonResponse({
-      status: 'success',
-      data: items
-    });
+      refreshIcon.classList.add('fa-spin');
+      if (allItems.length === 0) {
+        loadingEl.classList.remove('hidden');
+        gridEl.classList.add('hidden');
+        emptyEl.classList.add('hidden');
+      }
 
-  } catch (error) {
-    return createJsonResponse({
-      status: 'error',
-      message: 'เกิดข้อผิดพลาดในการดึงข้อมูล: ' + error.toString()
-    });
-  }
-}
+      try {
+        const response = await fetch(`${APPS_SCRIPT_URL}?action=getItems&t=${Date.now()}`);
+        if (!response.ok) throw new Error('HTTP Error ' + response.status);
 
-/**
- * รับคำขอแบบ POST (เพิ่มรายการใหม่ / อัปเดตสถานะ)
- */
-function doPost(e) {
-  try {
-    if (!e || !e.postData || !e.postData.contents) {
-      throw new Error('ไม่พบข้อมูลที่ส่งมา');
+        const result = await response.json();
+        if (result.status === 'success' && Array.isArray(result.data)) {
+          allItems = result.data;
+          bannerEl.classList.add('hidden');
+          updateConnectionStatus(true, 'เชื่อมต่อฐานข้อมูล Google Sheets แล้ว');
+          if (showSuccessToast) {
+            showToast('อัปเดตข้อมูลล่าสุดเรียบร้อยแล้ว', 'success');
+          }
+        } else {
+          throw new Error(result.message || 'รูปแบบข้อมูลไม่ถูกต้อง');
+        }
+      } catch (error) {
+        console.error('Fetch error:', error);
+        if (allItems.length === 0) {
+          allItems = [...DEMO_ITEMS];
+        }
+        bannerEl.classList.remove('hidden');
+        updateConnectionStatus(false, 'โหมดออฟไลน์ / รอการตั้งค่า Apps Script');
+        if (showSuccessToast) {
+          showToast('ไม่สามารถเชื่อมต่อฐานข้อมูลได้ กรุณาตรวจสอบ Apps Script', 'error');
+        }
+      } finally {
+        refreshIcon.classList.remove('fa-spin');
+        loadingEl.classList.add('hidden');
+        updateStats();
+        renderItems();
+      }
     }
 
-    const data = JSON.parse(e.postData.contents);
-    const action = data.action || 'create';
-
-    if (action === 'create') {
-      return handleCreateItem(data);
-    } else if (action === 'updateStatus') {
-      return handleUpdateStatus(data);
-    } else {
-      throw new Error('ไม่รองรับ action: ' + action);
+    /**
+     * อัปเดตสถานะการเชื่อมต่อที่ Footer
+     */
+    function updateConnectionStatus(isConnected, text) {
+      const dot = document.getElementById('connectionDot');
+      const label = document.getElementById('connectionText');
+      dot.className = `w-2.5 h-2.5 rounded-full inline-block ${isConnected ? 'bg-emerald-500' : 'bg-amber-500'}`;
+      label.textContent = text;
     }
 
-  } catch (error) {
-    return createJsonResponse({
-      status: 'error',
-      message: 'เกิดข้อผิดพลาด: ' + error.toString()
-    });
-  }
-}
+    /**
+     * อัปเดตตัวเลขสถิติบน Dashboard
+     */
+    function updateStats() {
+      const total = allItems.length;
+      const lost = allItems.filter(i => i.type === 'lost' && i.status !== 'returned').length;
+      const found = allItems.filter(i => i.type === 'found' && i.status !== 'returned').length;
+      const returned = allItems.filter(i => i.status === 'returned').length;
 
-/**
- * บันทึกรายการแจ้งของหาย/เก็บได้ใหม่ และอัปโหลดรูปภาพลง Google Drive
- */
-function handleCreateItem(data) {
-  const sheet = getOrCreateSheet();
-  const id = 'LF-' + Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyMMddHHmmss');
-  let imageUrl = '';
+      document.getElementById('statTotal').textContent = total;
+      document.getElementById('statLost').textContent = lost;
+      document.getElementById('statFound').textContent = found;
+      document.getElementById('statReturned').textContent = returned;
+    }
 
-  // อัปโหลดรูปภาพลง Google Drive หากมีการแนบภาพมา
-  if (data.imageBase64) {
-    imageUrl = uploadImageToDrive(
-      data.imageBase64,
-      data.imageMimeType || 'image/jpeg',
-      id + '_' + (data.imageName || 'photo.jpg')
-    );
-  }
-
-  const createdAt = new Date().toISOString();
-
-  sheet.appendRow([
-    id,
-    data.type || 'lost',
-    data.name || '',
-    data.category || 'อื่นๆ',
-    data.description || '',
-    data.location || '',
-    data.date || '',
-    data.reporter || '',
-    data.contact || '',
-    imageUrl,
-    'active',
-    '',
-    createdAt
-  ]);
-
-  return createJsonResponse({
-    status: 'success',
-    message: 'บันทึกข้อมูลเรียบร้อยแล้ว',
-    id: id,
-    imageUrl: imageUrl
-  });
-}
-
-/**
- * อัปเดตสถานะรายการ (เช่น ส่งคืนเจ้าของแล้ว)
- */
-function handleUpdateStatus(data) {
-  const sheet = getOrCreateSheet();
-  const lastRow = sheet.getLastRow();
-
-  if (lastRow <= 1) {
-    throw new Error('ไม่พบข้อมูลในตาราง');
-  }
-
-  const ids = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
-  for (let i = 0; i < ids.length; i++) {
-    if (String(ids[i][0]) === String(data.id)) {
-      const rowIndex = i + 2;
-      // คอลัมน์ที่ 11 คือ Status, คอลัมน์ที่ 12 คือ ReceiverNote
-      sheet.getRange(rowIndex, 11).setValue(data.status || 'returned');
-      sheet.getRange(rowIndex, 12).setValue(data.receiverNote || 'ส่งคืนเจ้าของเรียบร้อยแล้ว');
-
-      return createJsonResponse({
-        status: 'success',
-        message: 'อัปเดตสถานะเรียบร้อยแล้ว'
+    /**
+     * เปลี่ยนแท็บตัวกรองสถานะ
+     */
+    function setFilterTab(tab) {
+      currentFilterTab = tab;
+      document.querySelectorAll('.filter-tab').forEach(btn => {
+        if (btn.dataset.tab === tab) {
+          btn.className = 'filter-tab px-4 py-2 rounded-xl text-sm font-medium transition bg-indigo-600 text-white shadow-sm';
+        } else {
+          btn.className = 'filter-tab px-4 py-2 rounded-xl text-sm font-medium transition bg-slate-100 text-slate-600 hover:bg-slate-200';
+        }
       });
+      renderItems();
     }
-  }
 
-  throw new Error('ไม่พบรหัสรายการที่ต้องการอัปเดต: ' + data.id);
-}
+    /**
+     * แสดงรายการการ์ดสิ่งของตามเงื่อนไขการค้นหาและตัวกรอง
+     */
+    function renderItems() {
+      const searchText = document.getElementById('searchInput').value.trim().toLowerCase();
+      const categoryVal = document.getElementById('categoryFilter').value;
+      const gridEl = document.getElementById('itemsGrid');
+      const emptyEl = document.getElementById('emptyState');
 
-/**
- * อัปโหลดไฟล์ภาพจาก Base64 ไปยัง Google Drive Folder ที่กำหนด
- */
-function uploadImageToDrive(base64Data, mimeType, fileName) {
-  const folder = DriveApp.getFolderById(FOLDER_ID);
-  const decoded = Utilities.base64Decode(base64Data);
-  const blob = Utilities.newBlob(decoded, mimeType, fileName);
-  const file = folder.createFile(blob);
+      const filtered = allItems.filter(item => {
+        if (currentFilterTab === 'lost' && !(item.type === 'lost' && item.status !== 'returned')) return false;
+        if (currentFilterTab === 'found' && !(item.type === 'found' && item.status !== 'returned')) return false;
+        if (currentFilterTab === 'returned' && item.status !== 'returned') return false;
 
-  // ตั้งค่าให้ทุกคนที่มีลิงก์สามารถดูรูปภาพได้ เพื่อให้แสดงบนหน้าเว็บได้
-  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+        if (categoryVal !== 'all' && item.category !== categoryVal) return false;
 
-  const fileId = file.getId();
-  // ใช้ URL รูปแบบ thumbnail ที่แสดงผลในแท็ก <img> ได้เสถียร
-  return 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w1000';
-}
+        if (searchText) {
+          const haystack = `${item.name} ${item.description} ${item.location} ${item.reporter} ${item.category}`.toLowerCase();
+          if (!haystack.includes(searchText)) return false;
+        }
+        return true;
+      });
 
-/**
- * จัดรูปแบบวันที่จากเซลล์ใน Google Sheets ให้เป็น YYYY-MM-DD
- */
-function formatDateValue(value) {
-  if (!value) return '';
-  if (Object.prototype.toString.call(value) === '[object Date]') {
-    return Utilities.formatDate(value, 'Asia/Bangkok', 'yyyy-MM-dd');
-  }
-  return String(value);
-}**
- * ============================================================================
- * ระบบแจ้งสิ่งของหาย-เก็บได้ ภายในโรงเรียน (Google Apps Script Backend)
- * ============================================================================
- * วิธีตั้งค่าและ Deploy:
- * 1. นำโค้ดทั้งหมดนี้ไปวางในไฟล์ Code.gs ของโปรเจกต์ Google Apps Script
- * 2. กดบันทึก (Ctrl + S)
- * 3. กดปุ่ม "ทำให้ใช้งานได้" (Deploy) > "จัดการการทำให้ใช้งานได้" (Manage deployments)
- *    คลิกรูปดินสอเพื่อแก้ไข > เปลี่ยนเวอร์ชันเป็น "เวอร์ชันใหม่" (New version)
- * 4. ตรวจสอบการตั้งค่า:
- *    - ดำเนินการในฐานะ (Execute as): ฉัน (Me)
- *    - ผู้ที่มีสิทธิ์เข้าถึง (Who has access): ทุกคน (Anyone)
- * 5. กด "ทำให้ใช้งานได้" (Deploy) และอนุญาตสิทธิ์เข้าถึง Google Sheets และ Google Drive
- */
+      if (filtered.length === 0) {
+        gridEl.classList.add('hidden');
+        emptyEl.classList.remove('hidden');
+        return;
+      }
 
-// รหัสฐานข้อมูล Google Sheets และ Google Drive Folder
-const SHEET_ID = '1I8UpBwI5BwN4K8-IGyTt9GiFkqReUawg06db3l-0NDQ';
-const FOLDER_ID = '1zTKWK2rCLgFO1XGLiD7BogPxdAOzpjsT';
-const SHEET_NAME = 'LostAndFound'; // ชื่อแท็บชีต (ระบบจะสร้างให้อัตโนมัติหากยังไม่มี)
+      emptyEl.classList.add('hidden');
+      gridEl.classList.remove('hidden');
 
-// หัวตารางของ Google Sheets
-const HEADERS = [
-  'ID',
-  'Type',
-  'Name',
-  'Category',
-  'Description',
-  'Location',
+      gridEl.innerHTML = filtered.map(item => {
+        const badgeHtml = getStatusBadgeHtml(item);
+        const imgSrc = item.imageUrl || 'https://placehold.co/600x400/e2e8f0/64748b?text=No+Image';
+        const formattedDate = formatThaiDate(item.date);
+
+        return `
+          <article onclick="openDetailModal('${escapeHtml(item.id)}')"
+            class="group bg-white rounded-2xl border border-slate-200/80 shadow-sm hover:shadow-lg hover:border-indigo-200 transition-all duration-200 overflow-hidden cursor-pointer flex flex-col">
+
+            <!-- Image -->
+            <div class="relative h-48 bg-slate-100 overflow-hidden">
+              <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(item.name)}"
+                onerror="this.src='https://placehold.co/600x400/e2e8f0/64748b?text=No+Image'"
+                class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300">
+              <div class="absolute top-3 left-3">
+                ${badgeHtml}
+              </div>
+              <div class="absolute bottom-3 right-3 px-2.5 py-1 rounded-lg bg-slate-900/65 backdrop-blur-sm text-white text-xs font-medium">
+                ${escapeHtml(item.category || 'อื่นๆ')}
+              </div>
+            </div>
+
+            <!-- Content -->
+            <div class="p-4 sm:p-5 flex-1 flex flex-col justify-between space-y-3">
+              <div class="space-y-1.5">
+                <h3 class="font-bold text-slate-900 text-base line-clamp-1 group-hover:text-indigo-600 transition">
+                  ${escapeHtml(item.name)}
+                </h3>
+                <p class="text-xs sm:text-sm text-slate-500 line-clamp-2 leading-relaxed">
+                  ${escapeHtml(item.description || 'ไม่มีรายละเอียดเพิ่มเติม')}
+                </p>
+              </div>
+
+              <div class="pt-3 border-t border-slate-100 space-y-1.5 text-xs text-slate-600">
+                <div class="flex items-center gap-2">
+                  <i class="fa-solid fa-location-dot text-rose-400 w-4 text-center"></i>
+                  <span class="truncate">${escapeHtml(item.location)}</span>
+                </div>
+                <div class="flex items-center justify-between gap-2 text-slate-400">
+                  <span class="flex items-center gap-2 truncate">
+                    <i class="fa-solid fa-user w-4 text-center"></i>
+                    <span class="truncate">${escapeHtml(item.reporter)}</span>
+                  </span>
+                  <span class="shrink-0">${formattedDate}</span>
+                </div>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    /**
+     * สร้าง HTML ป้ายสถานะ (Badge)
+     */
+    function getStatusBadgeHtml(item) {
+      if (item.status === 'returned') {
+        return `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500 text-white shadow-sm">
+          <i class="fa-solid fa-circle-check"></i> ส่งคืนแล้ว
+        </span>`;
+      }
+      if (item.type === 'lost') {
+        return `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-500 text-white shadow-sm">
+          <i class="fa-solid fa-circle-question"></i> ตามหาของหาย
+        </span>`;
+      }
+      return `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-sky-500 text-white shadow-sm">
+        <i class="fa-solid fa-hand-holding-heart"></i> เก็บของได้
+      </span>`;
+    }
+
+    /**
+     * จัดการการเลือกรูปภาพและย่อขนาดด้วย Canvas ก่อนส่ง (ลดขนาดไฟล์)
+     */
+    function handleImageSelect(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      if (!file.type.startsWith('image/')) {
+        showToast('กรุณาเลือกไฟล์รูปภาพเท่านั้น', 'error');
+        return;
+      }
+
+      selectedImageName = file.name;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          const MAX_DIM = 900;
+          let width = img.width;
+          let height = img.height;
+
+          if (width > height && width > MAX_DIM) {
+            height = Math.round((height * MAX_DIM) / width);
+            width = MAX_DIM;
+          } else if (height > MAX_DIM) {
+            width = Math.round((width * MAX_DIM) / height);
+            height = MAX_DIM;
+          }
+
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, width, height);
+
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+          compressedImageBase64 = dataUrl.split(',')[1];
+          selectedImageMimeType = 'image/jpeg';
+
+          document.getElementById('imagePreview').src = dataUrl;
+          document.getElementById('uploadPlaceholder').classList.add('hidden');
+          document.getElementById('imagePreviewWrapper').classList.remove('hidden');
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    /**
+     * ล้างรูปภาพที่เลือกไว้
+     */
+    function clearSelectedImage(event) {
+      if (event) event.stopPropagation();
+      document.getElementById('itemImage').value = '';
+      compressedImageBase64 = null;
+      selectedImageName = '';
+      document.getElementById('imagePreview').src = '';
+      document.getElementById('imagePreviewWrapper').classList.add('hidden');
+      document.getElementById('uploadPlaceholder').classList.remove('hidden');
+    }
+
+    /**
+     * ส่งข้อมูลฟอร์มแจ้งของหาย/เก็บได้ ไปยัง Google Apps Script (doPost)
+     */
+    async function handleFormSubmit(event) {
+      event.preventDefault();
+
+      const btn = document.getElementById('btnSubmitForm');
+      const originalBtnHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> <span>กำลังบันทึก...</span>`;
+
+      const typeVal = document.querySelector('input[name="type"]:checked').value;
+      const payload = {
+        action: 'create',
+        type: typeVal,
+        name: document.getElementById('itemName').value.trim(),
+        category: document.getElementById('itemCategory').value,
+        location: document.getElementById('itemLocation').value.trim(),
+        date: document.getElementById('itemDate').value,
+        description: document.getElementById('itemDescription').value.trim(),
+        reporter: document.getElementById('reporterName').value.trim(),
+        contact: document.getElementById('reporterContact').value.trim(),
+        imageBase64: compressedImageBase64,
+        imageMimeType: selectedImageMimeType,
+        imageName: selectedImageName || `item_${Date.now()}.jpg`
+      };
+
+      try {
+        // ใช้ text/plain เพื่อหลีกเลี่ยง CORS Preflight (OPTIONS) ของ Google Apps Script
+        const response = await fetch(APPS_SCRIPT_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(payload)
+        });
+
+        const result = await response.json();
+        if (result.status === 'success') {
+          showToast('บันทึกข้อมูลลงฐานข้อมูลเรียบร้อยแล้ว!', 'success');
+          closeReportModal();
+          await fetchItems(false);
+        } else {
+          throw new Error(result.message || 'เกิดข้อผิดพลาดในการบันทึก');
+        }
+      } catch (error) {
+        console.error('Submit error:', error);
+        showToast('ไม่สามารถส่งข้อมูลไปยังเซิร์ฟเวอร์ได้ กรุณาตรวจสอบการ Deploy code.gs', 'error');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = originalBtnHtml;
+      }
+    }
+
+    /**
+     * เปิด Modal แสดงรายละเอียดสิ่งของ
+     */
+    function openDetailModal(itemId) {
+      const item = allItems.find(i => i.id === itemId);
+      if (!item) return;
+      selectedItem = item;
+
+      document.getElementById('detailImage').src = item.imageUrl || 'https://placehold.co/600x400/e2e8f0/64748b?text=No+Image';
+      document.getElementById('detailBadge').innerHTML = getStatusBadgeHtml(item);
+      document.getElementById('detailCategory').textContent = item.category || 'อื่นๆ';
+      document.getElementById('detailId').textContent = `รหัส: ${item.id}`;
+      document.getElementById('detailName').textContent = item.name;
+      document.getElementById('detailDescription').textContent = item.description || 'ไม่มีรายละเอียดเพิ่มเติม';
+      document.getElementById('detailLocation').textContent = item.location;
+      document.getElementById('detailDate').textContent = formatThaiDate(item.date);
+      document.getElementById('detailReporter').textContent = item.reporter;
+      document.getElementById('detailContact').textContent = item.contact;
+
+      const returnedBox = document.getElementById('returnedInfoBox');
+      const markBox = document.getElementById('markReturnedBox');
+      const receiverInput = document.getElementById('receiverInput');
+      receiverInput.value = '';
+
+      if (item.status === 'returned') {
+        returnedBox.classList.remove('hidden');
+        markBox.classList.add('hidden');
+        document.getElementById('detailReceiverNote').textContent = item.receiverNote
+          ? `หมายเหตุ: ${item.receiverNote}`
+          : 'ปิดรายการเรียบร้อยแล้ว';
+      } else {
+        returnedBox.classList.add('hidden');
+        markBox.classList.remove('hidden');
+      }
+
+      const modal = document.getElementById('detailModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeDetailModal() {
+      const modal = document.getElementById('detailModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      selectedItem = null;
+    }
+
+    /**
+     * อัปเดตสถานะรายการเป็น "ส่งคืนเจ้าของแล้ว"
+     */
+    async function markItemAsReturned() {
+      if (!selectedItem) return;
+
+      const btn = document.getElementById('btnMarkReturned');
+      const originalHtml = btn.innerHTML;
+      const receiverNote = document.getElementById('receiverInput').value.trim() || 'ส่งคืนเจ้าของเรียบร้อยแล้ว';
+
+      btn.disabled = true;
+      btn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> <span>กำลังอัปเดต...</span>`;
+
+      try {
+        const response = await fetch(APPS_SCRIPT_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'updateStatus',
+            id: selectedItem.id,
+            status: 'returned',
+            receiverNote: receiverNote
+          })
+        });
+
+        const result = await response.json();
+        if (result.status === 'success') {
+          showToast('อัปเดตสถานะส่งคืนเรียบร้อยแล้ว!', 'success');
+          closeDetailModal();
+          await fetchItems(false);
+        } else {
+          throw new Error(result.message || 'อัปเดตไม่สำเร็จ');
+        }
+      } catch (error) {
+        console.error('Update status error:', error);
+        showToast('เกิดข้อผิดพลาดในการอัปเดตสถานะ', 'error');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = originalHtml;
+      }
+    }
+
+    /**
+     * เปิด-ปิด Modal แจ้งเรื่องใหม่
+     */
+    function openReportModal() {
+      document.getElementById('reportForm').reset();
+      document.getElementById('itemDate').value = new Date().toISOString().split('T')[0];
+      clearSelectedImage();
+      const modal = document.getElementById('reportModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeReportModal() {
+      const modal = document.getElementById('reportModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    /**
+     * คัดลอกช่องทางติดต่อด้วย document.execCommand('copy')
+     */
+    function copyContact() {
+      if (!selectedItem || !selectedItem.contact) return;
+      const tempInput = document.createElement('textarea');
+      tempInput.value = selectedItem.contact;
+      document.body.appendChild(tempInput);
+      tempInput.select();
+      try {
+        document.execCommand('copy');
+        showToast('คัดลอกช่องทางติดต่อแล้ว', 'info');
+      } catch (err) {
+        showToast('ไม่สามารถคัดลอกได้', 'error');
+      }
+      document.body.removeChild(tempInput);
+    }
+
+    /**
+     * แสดงข้อความแจ้งเตือนแบบ Toast (แทน alert)
+     */
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      const toast = document.createElement('div');
+
+      const styles = {
+        success: 'bg-emerald-600 text-white',
+        error: 'bg-rose-600 text-white',
+        info: 'bg-slate-800 text-white'
+      };
+      const icons = {
+        success: 'fa-circle-check',
+        error: 'fa-circle-exclamation',
+        info: 'fa-circle-info'
+      };
+
+      toast.className = `pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-2xl shadow-lg text-sm font-medium transition-all duration-300 translate-y-2 opacity-0 ${styles[type] || styles.info}`;
+      toast.innerHTML = `
+        <i class="fa-solid ${icons[type] || icons.info} text-base shrink-0"></i>
+        <span class="flex-1">${escapeHtml(message)}</span>
+      `;
+
+      container.appendChild(toast);
+      requestAnimationFrame(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+      });
+
+      setTimeout(() => {
+        toast.classList.add('translate-y-2', 'opacity-0');
+        setTimeout(() => toast.remove(), 300);
+      }, 3500);
+    }
+
+    /**
+     * แปลงวันที่ YYYY-MM-DD เป็นรูปแบบภาษาไทย
+     */
+    function formatThaiDate(dateStr) {
+      if (!dateStr) return '-';
+      try {
+        const d = new Date(dateStr);
+        if (isNaN(d.getTime())) return dateStr;
+        return d.toLocaleDateString('th-TH', {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric'
+        });
+      } catch {
+        return dateStr;
+      }
+    }
+
+    /**
+     * ป้องกัน XSS เมื่อนำข้อความมาแสดงผลใน HTML
+     */
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+  </script>
+</body>
+</html>
